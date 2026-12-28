@@ -1,0 +1,100 @@
+name: CLI Analytics
+
+# Runs CLI Analytics tests against a CodeMie started inside the job: no deployed environment, no secrets, no LLM calls.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/cli-analytics.yml'
+      - 'scripts/start-codemie.sh'
+      - 'codemie_test_harness/*'
+      - 'codemie_test_harness/tests/conftest.py'
+      - 'codemie_test_harness/tests/analytics/**'
+      - 'codemie_test_harness/tests/test_data/cli_*'
+      - 'codemie_test_harness/tests/utils/**'
+      - 'pyproject.toml'
+      - 'poetry.lock'
+  workflow_dispatch:
+    inputs:
+      codemie_version:
+        description: 'CodeMie release to test, for example 2.78.0 (empty: the pinned one)'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stored-cost:
+    name: Session cost
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # To test a newer CodeMie on every change, update the version and the digest together.
+      CODEMIE_IMAGE: >-
+        codemie/codemie-oss-standalone:${{ inputs.codemie_version
+        || '2.78.0@sha256:4fab9869a36198c88c4580c1a307b34b07ded6a97ef6fe0483ea2f9ba65e4d63' }}
+      CODEMIE_API_DOMAIN: http://127.0.0.1:8080
+      # The administrator of the CodeMie that lives only as long as this job.
+      AUTH_USERNAME: admin@codemie.ai
+      AUTH_PASSWORD: throwaway-admin-1
+      PROJECT_NAME: codemie
+      CLEANUP_DATA: 'false' # everything goes away with the job
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install Poetry
+        run: pipx install poetry
+
+      - name: Install dependencies
+        run: poetry install --no-interaction
+
+      - name: Start CodeMie
+        run: scripts/start-codemie.sh
+
+      - name: Run tests
+        run: >-
+          poetry run pytest -c codemie_test_harness/pytest.ini -n 2 --dist loadfile -o log_cli=false -rsfE
+          --junitxml=codemie-test-reports/junit.xml
+          codemie_test_harness/tests/analytics/test_cli_analytics_price_meta_cost.py
+          codemie_test_harness/tests/analytics/test_cli_analytics_mixed_pricing.py
+
+      # The tests skip themselves when CLI Analytics is off or the catalog lacks a price. Here both are set up,
+      # so a skipped test means that this job checks nothing.
+      - name: Require that no test was skipped
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+
+          suite = ET.parse("codemie-test-reports/junit.xml").getroot().find("testsuite")
+          tests, skipped = int(suite.get("tests")), int(suite.get("skipped"))
+          print(f"{tests} tests, {skipped} skipped")
+          raise SystemExit(1 if skipped or not tests else 0)
+          PY
+
+      - name: Save the CodeMie log
+        if: failure()
+        run: |
+          mkdir -p codemie-test-reports
+          docker logs codemie-tests-app > codemie-test-reports/codemie.log 2>&1 || true
+
+      - name: Upload results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-analytics-results
+          path: codemie-test-reports/
+          if-no-files-found: ignore
