@@ -28,7 +28,7 @@ Python scripts run as `python3` (`Makefile`, targets `scan-internal`, `license-c
 
 ## Tests
 
-CI does not run the test suites: they need a running CodeMie installation (`CONTRIBUTING.md`, intro). Commands to run one test or a suite are in [testing/strategy.md](testing/strategy.md), "Run one test" and "Run suite". Markers, traps and environments are in [testing/strategy.md](testing/strategy.md) and [testing/environments.md](testing/environments.md). Test commands were not run for this guide.
+CI does not run the test suites: they need a running CodeMie installation (`CONTRIBUTING.md`, intro). The exception is the CLI Analytics cost tests, which run against a throwaway CodeMie (`scripts/start-codemie.sh`, needs Docker). Commands to run one test or a suite are in [testing/strategy.md](testing/strategy.md), "Run one test" and "Run suite". Markers, traps and environments are in [testing/strategy.md](testing/strategy.md) and [testing/environments.md](testing/environments.md). Test commands were not run for this guide.
 
 ## Pre-commit hook
 
@@ -50,6 +50,7 @@ Checked in a scratch clone on 2026-11-05: a ruff error blocks the commit, a miss
 | `Internal references` | `.github/workflows/ci.yml`, job `internal-refs`, line 68 | a private host, ticket key or personal e-mail is in the tree |
 | `Security` | `.github/workflows/ci.yml`, job `secrets-detection`, line 74; rules in `.gitleaks.toml` | a secret is in the change |
 | `PR Title` | `.github/workflows/pr-title-lint.yml`, job `pr-title`, line 17 | the PR title is not Conventional Commits |
+| `Session cost` | `.github/workflows/cli-analytics.yml`, job `stored-cost`; runs only when files it depends on change | a CLI Analytics cost test failed or was skipped, or the throwaway CodeMie did not start |
 | `CodeQL (<language>)` | `.github/workflows/codeql.yml`, job `codeql`, line 22 | CodeQL reported a finding |
 
 `Internal references`, `Security`, `PR Title` and `CodeQL` call reusable workflows from `codemie-ai/ci-workflows`; their rules are not in this repository. The local `make scan-internal` is a separate check and does not replace the CI job.
@@ -58,7 +59,7 @@ Checked in a scratch clone on 2026-11-05: a ruff error blocks the commit, a miss
 
 | Gate | State | Evidence |
 |---|---|---|
-| Tests | CI runs none | `.github/workflows/ci.yml` comment above step "Install dependencies" |
+| Tests | CI runs only the CLI Analytics cost tests | `.github/workflows/cli-analytics.yml`; `.github/workflows/ci.yml` comment above step "Install dependencies" |
 | Format check | CI runs `ruff check .` only, not `ruff format --check`; only the hook runs it | `.github/workflows/ci.yml`, step "Lint" |
 | `.PHONY` | the targets `ruff`, `ruff-format` and `ruff-fix` are not in `.PHONY` in the `Makefile` | `Makefile`, first line |
 | Rewriting targets | `make ruff`, `make ruff-fix`, `make ruff-format` and `make license-fix` change files; they are not checks | `Makefile` |
