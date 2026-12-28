@@ -364,6 +364,10 @@ WINDOW_UTC_OFFSETS = [0, 2, -5]
 # ── Seeded sessions ──────────────────────────────────────────────────────────
 
 
+# A seed's ``price_meta`` when its events carry none; None is sent, as a JSON null.
+NO_PRICE_META = object()
+
+
 @dataclass
 class CliSessionSeed:
     """One CLI session to ingest: a session start plus ``requests`` model requests.
@@ -394,6 +398,10 @@ class CliSessionSeed:
     tool calls the session makes: each has a tool start, and a tool end when it succeeded or
     a tool error when it failed, so the session counts that many tool calls and a success
     rate over them.
+    ``price_meta`` is the list of model prices the CLI sends with the first usage row of a
+    session (``price_meta`` of ``cli_price_meta_test_data`` builds a valid one). It is sent
+    as it is, so it can also be a malformed one. A seed with ``cost_usd`` sends it only with
+    ``usage_row_events``. ``summary_events`` sends one later, with the session summary.
     """
 
     key: str
@@ -415,6 +423,7 @@ class CliSessionSeed:
     requests: int = 1
     tool_calls_succeeded: int = 0
     tool_calls_failed: int = 0
+    price_meta: object = NO_PRICE_META
     session_id: str = field(
         default_factory=lambda: f"autotest-cli-{uuid.uuid4().hex[:12]}"
     )
@@ -532,11 +541,39 @@ class CliSessionSeed:
         whose request the OTel record reports."""
         return self._usage_events(self._envelope(project_name))
 
-    def _usage_events(self, envelope: dict) -> list[dict]:
+    def summary_events(
+        self, project_name: str, after: timedelta, price_meta: object = NO_PRICE_META
+    ) -> list[dict]:
+        """The session summary the CLI sends ``after`` that long, a hook event of its own
+        that ``events`` leaves out. Its id depends on that time only."""
         return [
+            {
+                **self._envelope(project_name),
+                "timestamp": to_iso(self.started_at + after, self.utc_offset_hours),
+                "type": "agent.session.summary",
+                "event_id": f"summary:{self.session_id}:{int(after.total_seconds())}",
+                "is_final": True,
+                "started_at": to_iso(self.started_at),
+                "ended_at": to_iso(self.started_at + after),
+                "duration_ms": int(after.total_seconds() * 1000),
+                "turns": 1,
+                "api_calls": self.requests,
+                "primary_model": self.model,
+                "models": [self.model],
+                **self._price_meta_field(price_meta),
+            }
+        ]
+
+    @staticmethod
+    def _price_meta_field(price_meta: object) -> dict:
+        return {} if price_meta is NO_PRICE_META else {"price_meta": price_meta}
+
+    def _usage_events(self, envelope: dict) -> list[dict]:
+        first, *rest = [
             self._usage_event(envelope, number)
             for number in range(1, self.requests + 1)
         ]
+        return [{**first, **self._price_meta_field(self.price_meta)}, *rest]
 
     def _usage_event(self, envelope: dict, number: int) -> dict:
         suffix = "" if number == 1 else f"_{number}"

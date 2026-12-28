@@ -1664,6 +1664,15 @@ class AnalyticsUtils(BaseUtils):
             CliAnalyticsQueryParams(**filters)
         )
 
+    def get_cli_cost_unpriced_models(self, **filters) -> tuple[bool, list[str]]:
+        """Whether the total cost is marked incomplete, and the models it has no price
+        for (``metadata`` of ``GET /cost``). The SDK model drops both, so the raw JSON is
+        read. filters: as for cost."""
+        response = CliAnalyticsApi(self.client).read("/cost", **filters)
+        assert_that(response.status_code, equal_to(200), response.text[:200])
+        metadata = response.json()["metadata"]
+        return metadata["cost_incomplete"], metadata["unpriced_models"]
+
     def get_cli_analytics_users(self, **filters) -> CliAnalyticsUsersResponse:
         """Per-user rows. filters: start_date, end_date, time_period, users, projects."""
         return self.client.analytics.get_cli_analytics_users(
@@ -1707,6 +1716,25 @@ class AnalyticsUtils(BaseUtils):
         """
         return self._wait_for_cli_session(
             trace_id, lambda session: session.input_tokens > 0, "usage", timeout
+        )
+
+    def wait_for_cli_session_input_tokens(
+        self,
+        trace_id: str,
+        input_tokens: int,
+        timeout: float = CLI_SESSION_ROLLUP_TIMEOUT,
+    ) -> CliAnalyticsSessionRow:
+        """Wait until the rollup of a session counts exactly this many input tokens: a
+        request sent later is in, and so is everything sent before it.
+
+        Raises:
+            AssertionError: If the session does not reach them within timeout.
+        """
+        return self._wait_for_cli_session(
+            trace_id,
+            lambda session: session.input_tokens == input_tokens,
+            f"{input_tokens} input tokens",
+            timeout,
         )
 
     def wait_for_cli_session_cost(
